@@ -73,13 +73,17 @@ namespace Rtsp.Rtp
         public int SamplingFrequency { get; set; } = 0;
         public int ChannelConfiguration { get; set; } = 0;
 
-        // Constructor
-        public AACPayload(string configString, MemoryPool<byte>? memoryPool = null)
+        [Obsolete("Use of custom MemoryPool may be remove please comment issue #163 if you need it")]
+        public AACPayload(string configString, MemoryPool<byte>? memoryPool) : this(configString)
         {
             _memoryPool = memoryPool;
+        }
 
-            /* 
-            Format of config string  
+        // Constructor
+        public AACPayload(string configString)
+        {
+            /*
+            Format of config string
             https://wiki.multimedia.cx/index.php/MPEG-4_Audio#Audio_Specific_Config
             5 bits: object type
                 if (object type == 31)
@@ -102,6 +106,7 @@ namespace Rtsp.Rtp
             {
                 ObjectType = bs.Read(6) + 32;
             }
+
             // Read 4 bits
             FrequencyIndex = bs.Read(4);
 
@@ -142,22 +147,30 @@ namespace Rtsp.Rtp
                 int au_headers_length = (int)Math.Ceiling(au_headers_length_bits / 8.0);
                 position += 2;
 
-                // Examine the AU Header. Get the size of the AAC data
-                int aac_frame_size = (rtpPayload[position] << 8) + (rtpPayload[position + 1] << 0) >> 3; // 13 bits
-                // int aac_index_delta = rtpPayload[position + 1] & 0x03; // 3 bits
+                // of each AU header of the section (RFC 3640 3.2.1), of 16 bits each, its access unit: the units follow
+                //  the headers, one after another
+                int header = position;
                 position += au_headers_length;
+                if (position > rtpPayload.Length) break;
+                for (int headers = au_headers_length_bits / 16; headers > 0; headers--, header += 2)
+                {
+                    // Examine the AU Header. Get the size of the AAC data
+                    int aac_frame_size = (rtpPayload[header] << 8) + (rtpPayload[header + 1] << 0) >> 3; // 13 bits
+                    // int aac_index_delta = rtpPayload[header + 1] & 0x03; // 3 bits
 
-                // extract the AAC block
-                if (position + aac_frame_size > rtpPayload.Length) break; // not enough data to copy
+                    // extract the AAC block
+                    if (position + aac_frame_size > rtpPayload.Length) break; // not enough data to copy
 
-                var data = RawMediaFrame.RentBuffer(_memoryPool, aac_frame_size, owners, _arrays);
-                rtpPayload[position..(position + aac_frame_size)].CopyTo(data.Span);
-                audioData.Add(data);
+                    var data = RawMediaFrame.RentBuffer(_memoryPool, aac_frame_size, owners, _arrays);
+                    rtpPayload[position..(position + aac_frame_size)].CopyTo(data.Span);
+                    audioData.Add(data);
 
-                position += aac_frame_size;
+                    position += aac_frame_size;
+                }
             }
 
-            var frame = RawMediaFrame.Rent(audioData, owners, _arrays, packet.Timestamp, RtpPacketOnvifUtils.ProcessRTPTimestampExtension(packet.Extension, headerPosition: out _));
+            var frame = RawMediaFrame.Rent(audioData, owners, _arrays, packet.Timestamp,
+                RtpPacketOnvifUtils.ProcessRTPTimestampExtension(packet.Extension, headerPosition: out _));
             audioData.Clear();
             owners.Clear();
             _arrays.Clear();
