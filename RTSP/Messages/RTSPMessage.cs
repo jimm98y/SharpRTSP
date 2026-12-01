@@ -209,13 +209,56 @@ public partial class RtspMessage : RtspChunk
 
         AdjustContentLength();
 
+        Write(stream, null);
+    }
+
+    /// <summary>
+    /// Sends the message to a stream with <paramref name="cseq"/> as its sequence number, and its Content-Length of its
+    /// data, as a copy of it adjusted would be sent - the message itself left as it is, so no copy of it is made.
+    /// </summary>
+    internal void SendTo(Stream stream, int cseq)
+    {
+        if (stream is null)
+            throw new ArgumentNullException(nameof(stream));
+        if (!stream.CanWrite)
+        {
+            throw new ArgumentException("Stream CanWrite == false, can't send message to it", nameof(stream));
+        }
+
+        Write(stream, cseq);
+    }
+
+    private void Write(Stream stream, int? cseq)
+    {
         StringBuilder outputString = new();
         // output header
         outputString.Append(Command).Append("\r\n");
+        bool cseqWritten = false, lengthWritten = false;
         foreach (var (key, value) in Headers)
         {
+            if (cseq.HasValue && string.Equals(key, RtspHeaderNames.CSeq, StringComparison.OrdinalIgnoreCase))
+            {
+                // the sequence number given, where the message has its own
+                outputString.Append(key).Append(": ").Append(cseq.Value.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+                cseqWritten = true;
+                continue;
+            }
+            if (cseq.HasValue && string.Equals(key, "Content-Length", StringComparison.OrdinalIgnoreCase))
+            {
+                // of the data as it is, as AdjustContentLength would have it: none of no data
+                if (!Data.IsEmpty)
+                    outputString.Append(key).Append(": ").Append(Data.Length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+                lengthWritten = true;
+                continue;
+            }
             outputString.Append(key).Append(": ").Append(value).Append("\r\n");
         }
+
+        // of headers the message has not: after its own, as of a copy they were added to
+        if (cseq.HasValue && !cseqWritten)
+            outputString.Append(RtspHeaderNames.CSeq).Append(": ").Append(cseq.Value.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+        if (cseq.HasValue && !lengthWritten && !Data.IsEmpty)
+            outputString.Append("Content-Length: ").Append(Data.Length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
 
         outputString.Append("\r\n");
         var output = outputString.ToString();

@@ -303,23 +303,29 @@ public partial class RtspListener : IDisposable
             }
         }
 
-        // if it is a request  we store the original message
-        // and we renumber it.
+        // if it is a request we store the original message
+        // and we renumber it: sent with the listener's sequence number in place of its own,
+        // the original left as it is - not of a copy, which parsed its command again and
+        // copied its headers of every request sent, of each keep-alive too
+        int cseq = 0;
         if (message is RtspRequest originalMessage)
         {
-            // Do not modify original message
-            message = (RtspMessage)message.Clone();
-            _sequenceNumber++;
-            message.CSeq = _sequenceNumber;
-            _sentMessage.Add(message.CSeq, originalMessage);
+            cseq = ++_sequenceNumber;
+            _sentMessage.Add(cseq, originalMessage);
+            LogSendRequest(cseq, message);
         }
-
-        LogSendMessage(message);
+        else
+        {
+            LogSendMessage(message);
+        }
 
         writeSemaphoreSlim.Wait();
         try
         {
-            message.SendTo(_stream);
+            if (message is RtspRequest)
+                message.SendTo(_stream, cseq);
+            else
+                message.SendTo(_stream);
         }
         finally
         {
@@ -647,6 +653,9 @@ public partial class RtspListener : IDisposable
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Send Message\n {message}")]
     private partial void LogSendMessage(RtspMessage message);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Send Message of CSeq {cseq}\n {message}")]
+    private partial void LogSendRequest(int cseq, RtspMessage message);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Readen {byteReaden} byte of data")]
     private partial void LogByteReaden(int byteReaden);

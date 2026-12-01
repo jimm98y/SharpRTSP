@@ -641,6 +641,42 @@ namespace Rtsp.Tests
         }
 
         [Test]
+        public void SendMessageNumbersTheRequestAndLeavesItAsItIs()
+        {
+            var stream = new MemoryStream();
+            _mockTransport.GetStream().Returns(new InOutStream()
+            {
+                In = new InBlockingStream(),
+                Out = stream,
+            });
+
+            using var testedListener = new RtspListener(_mockTransport);
+            testedListener.Start();
+
+            var message = new RtspRequestSetParameter { RtspUri = new Uri("rtsp://example.com/stream") };
+            message.Headers["CSeq"] = "42";
+            message.Headers["Session"] = "12345";
+            message.Data = Encoding.UTF8.GetBytes("volume: 5\r\n");
+
+            // the same message twice: of the listener's numbers, 1 then 2
+            Assert.That(testedListener.SendMessage(message), Is.True);
+            Assert.That(testedListener.SendMessage(message), Is.True);
+
+            string result = Encoding.UTF8.GetString(stream.ToArray());
+            string first = "SET_PARAMETER rtsp://example.com/stream RTSP/1.0\r\nCSeq: 1\r\nSession: 12345\r\nContent-Length: 11\r\n\r\nvolume: 5\r\n";
+            string second = first.Replace("CSeq: 1", "CSeq: 2");
+            Assert.That(result, Is.EqualTo(first + second));
+
+            // the message as it was given: its own CSeq, no Content-Length added
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(message.CSeq, Is.EqualTo(42));
+                Assert.That(message.Headers.ContainsKey("Content-Length"), Is.False);
+                Assert.That(message.Headers, Has.Count.EqualTo(2));
+            }
+        }
+
+        [Test]
         public async Task SendDataAsync()
         {
             const int dataLenght = 300;
